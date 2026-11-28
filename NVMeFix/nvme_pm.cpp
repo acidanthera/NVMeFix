@@ -36,8 +36,13 @@
 */
 bool NVMeFixPlugin::PM::init(ControllerEntry& entry, const NVMe::nvme_id_ctrl* ctrl, bool apst) {
 	entry.pm = new NVMePMProxy();
-	if (entry.pm && !entry.pm->init()) {
+	if (!entry.pm) {
+		SYSLOG(Log::PM, "Failed to allocate NVMePMProxy");
+		return false;
+	}
+	if (!entry.pm->init()) {
 		DBGLOG(Log::PM, "Failed to init IOService");
+		OSSafeReleaseNULL(entry.pm);
 		return false;
 	}
 	static_cast<NVMePMProxy*>(entry.pm)->entry = &entry;
@@ -63,14 +68,21 @@ bool NVMeFixPlugin::PM::init(ControllerEntry& entry, const NVMe::nvme_id_ctrl* c
 }
 
 bool NVMeFixPlugin::PM::initActivePM(ControllerEntry& entry, const NVMe::nvme_id_ctrl* ctrl) {
+	if (ctrl->npss > 31) {
+		SYSLOG(Log::PM, "Invalid NPSS");
+		return false;
+	}
+
 	unsigned op {};
 	
 	for (int state = ctrl->npss; state >= 0; state--)
 		if (!(ctrl->psd[state].flags & NVMe::NVME_PS_FLAGS_NON_OP_STATE))
 			op++;
 
+	entry.nstates = 1 /* off */ + op;
 	entry.powerStates = new IOPMPowerState[entry.nstates];
 	if (!entry.powerStates) {
+		entry.nstates = 0;
 		SYSLOG(Log::PM, "Failed to allocate power state buffer");
 		return false;
 	}
@@ -132,6 +144,7 @@ fail:
 		delete[] entry.powerStates;
 		entry.powerStates = nullptr;
 	}
+	entry.nstates = 0;
 	/* Do not release PM IOService -- we need it for tracking controller power state change */
 	return false;
 }
@@ -141,7 +154,7 @@ OSDefineMetaClassAndStructors(NVMePMProxy, IOService);
 IOReturn NVMePMProxy::setPowerState(unsigned long powerStateOrdinal, IOService *whatDevice) {
 	DBGLOG(Log::PM, "setPowerState %lu", powerStateOrdinal);
 
-	if (powerStateOrdinal == 0)
+	if (powerStateOrdinal == 0 || !entry || powerStateOrdinal >= entry->nstates)
 		return kIOPMAckImplied;
 
 	auto& plugin = NVMeFixPlugin::globalPlugin();
