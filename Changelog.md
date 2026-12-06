@@ -1,5 +1,8 @@
 NVMeFix Changelog
 =================
+#### v1.1.4
+- Fixed potential memory corruption, thx @kmiit
+
 #### v1.1.3
 - Added constants for macOS 26 support
 
